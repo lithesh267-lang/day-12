@@ -61,13 +61,15 @@ def numeric_targets(df: pd.DataFrame) -> list:
 def sidebar_inputs(df: pd.DataFrame):
     """The two inputs collected from the user: weight and size."""
     st.sidebar.markdown("### 📥 Input")
+    w_lo, w_hi = min(0.0, float(df["weight"].min())), max(10000.0, float(df["weight"].max()) * 2)
+    s_lo, s_hi = min(0.0, float(df["size"].min())), max(100.0, float(df["size"].max()) * 2)
     weight = st.sidebar.number_input(
-        "Weight (g)", min_value=0.0, max_value=float(max(10000.0, df["weight"].max() * 2)),
-        value=float(df["weight"].median()), step=1.0,
+        "Weight (g)", min_value=w_lo, max_value=w_hi,
+        value=float(np.clip(df["weight"].median(), w_lo, w_hi)), step=1.0,
     )
     size = st.sidebar.number_input(
-        "Size (cm)", min_value=0.0, max_value=float(max(100.0, df["size"].max() * 2)),
-        value=float(df["size"].median()), step=0.1,
+        "Size (cm)", min_value=s_lo, max_value=s_hi,
+        value=float(np.clip(df["size"].median(), s_lo, s_hi)), step=0.1,
     )
     return weight, size
 
@@ -93,10 +95,16 @@ def regression_data(df: pd.DataFrame, target_col: str):
 
 
 def split_scale(X, y, test_size, stratify=False):
+    if len(X) < 4:
+        st.error("Need at least 4 rows of data.")
+        st.stop()
     strat = None
     if stratify:
         _, counts = np.unique(y, return_counts=True)
-        if counts.min() >= 2:
+        n_test = int(np.ceil(test_size * len(y)))
+        n_train = len(y) - n_test
+        # stratify only when every class can appear in both train and test
+        if counts.min() >= 2 and n_test >= len(counts) and n_train >= len(counts):
             strat = y
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=test_size, random_state=42, stratify=strat
@@ -194,12 +202,13 @@ else:
 # ------------------------------------------------- 1) the tree itself
 st.subheader("1) The tree")
 shown_depth = min(model.get_depth(), 4)
-fig, ax = plt.subplots(figsize=(max(10, 3.2 * 2 ** min(shown_depth, 4)), 2.6 * (shown_depth + 1)))
+fig, ax = plt.subplots(figsize=(min(40, max(10, 2.6 * 2 ** shown_depth)), 2.6 * (shown_depth + 1)))
 plot_tree(model, feature_names=FEATURES,
           class_names=[str(c) for c in model.classes_] if is_clf else None,
           filled=True, rounded=True, impurity=False, proportion=False,
           max_depth=shown_depth, fontsize=8, ax=ax)
 st.pyplot(fig)
+plt.close(fig)
 st.caption("Each box shows its split question, how many training samples reach it, and the class (or mean value) at that point. "
            "Left = question is True, right = False."
            + (" Only the top 4 levels are drawn; see the rules below for the full tree." if model.get_depth() > 4 else ""))
@@ -234,6 +243,7 @@ with left:
     ax2.grid(alpha=0.3)
     ax2.legend(fontsize=8, loc="upper left")
     st.pyplot(fig2)
+    plt.close(fig2)
     st.caption("The tree cuts the feature space into rectangles using axis-aligned splits. Each rectangle is one leaf.")
 
 # ------------------------------------ 3) path for your input
@@ -284,6 +294,7 @@ ax3.set_ylabel("Accuracy (higher is better)" if is_clf else "RMSE (lower is bett
 ax3.grid(alpha=0.3)
 ax3.legend(fontsize=8)
 st.pyplot(fig3)
+plt.close(fig3)
 st.caption("Deep trees memorize the training data (train score keeps improving while test stalls or worsens). "
            "Pick a depth where the test curve is best.")
 
